@@ -3,6 +3,13 @@ let lampField;
 // The four radii and bay counts follow model/18_tower.py. The site model
 // relocates the footprint to (134, -99) before constructing the eaves.
 function skylineFinish(s,k){
+ // Silhouette coverage falls below a pixel on the calligraphy. Compensate
+ // the sunlit faces only, leaving the bronze relief and night lighting alone.
+ if(k==='mottogold'){
+  s.uniforms.mottoLight=weatherUniform;
+  s.fragmentShader='uniform vec4 mottoLight;\n'+s.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+   diffuseColor.rgb*=1.+.5*(1.-mottoLight.y)*smoothstep(60.,115.,distance(wp,cameraPosition));`)
+ }
  if(k==='sun'||k==='gold'){
   s.uniforms.tileWeather=weatherUniform;
   s.fragmentShader='uniform vec4 tileWeather;\n'+s.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
@@ -69,7 +76,14 @@ const masonryFilter=`
   vec2 span=clamp(fwidth(cell),.001,1.);
   vec2 d=fract(cell)-.5;
   vec2 centre=floor(cell)+.5+sign(d)*max(vec2(0.),(abs(d)-.5)/span+.5);
-  return textureGrad(tex,centre/512.,dFdx(cell)/512.,dFdy(cell)/512.).r;
+  #if __VERSION__ >= 300
+   return textureGrad(tex,centre/512.,dFdx(cell)/512.,dFdy(cell)/512.).r;
+  #else
+   // WebGL 1 has no core textureGrad. Keep UVs continuous when the
+   // projected tile is smaller than a pixel so implicit mip levels settle.
+   float farTile=smoothstep(.4,1.,max(span.x,span.y));
+   return texture2D(tex,mix(centre,cell,farTile)/512.).r;
+  #endif
  }
 `;
 function surfacePass(s,k,surface,land,glass){
@@ -356,27 +370,31 @@ function stoneFinish(s,k,inject,stone,boulder){
    }`)
  }
 }
-function enhanceBark(s){
+function enhanceBark(s,twigLimit=null){
  s.uniforms.barkTex={value:tiles.bark};s.uniforms.barkMicro={value:tiles.barkN};
- s.uniforms.clock=clock;s.uniforms.moisture=weatherUniform;
- s.vertexShader='varying vec4 treeP;uniform float clock;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-  ${treeBend}
-  treeP=vec4(position,position.y*length(instanceMatrix[1].xyz));`);
+ plantShader(s,false,twigLimit);s.uniforms.moisture=weatherUniform;
+ s.vertexShader='attribute vec3 barkPath;varying vec4 treeP;\n'+s.vertexShader.replace('#include <project_vertex>',`
+  float treeHeight=length(instanceMatrix[1].xyz);
+  treeP=vec4(barkPath.x,barkPath.z*treeHeight,barkPath.y,position.y*treeHeight);
+  #include <project_vertex>`);
  s.fragmentShader='uniform sampler2D barkTex,barkMicro;varying vec4 treeP;uniform vec4 moisture;\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-   vec2 barkUV=vec2(atan(treeP.z,treeP.x)*.15915494+.5,treeP.w*.64);
+   vec2 barkUV=vec2(atan(treeP.z,treeP.x+.000001)*.15915494+.5,treeP.y*.64);
+   // Every ring wraps exactly once, including the coarse colour variation.
+   vec2 grainScale=vec2(1.,.32);
    #if __VERSION__ >= 300
    vec2 across=dFdx(barkUV),along=dFdy(barkUV);
    across.x-=round(across.x);along.x-=round(along.x);
    vec3 barkAlbedo=textureGrad(barkTex,barkUV,across,along).rgb;
    vec3 barkN=textureGrad(barkMicro,barkUV,across,along).rgb;
+   float flake=textureGrad(barkTex,barkUV*grainScale,across*grainScale,along*grainScale).g;
    #else
    vec3 barkAlbedo=texture2D(barkTex,barkUV).rgb;
    vec3 barkN=texture2D(barkMicro,barkUV).rgb;
+   float flake=texture2D(barkTex,barkUV*grainScale).g;
    #endif
    vec3 trunk=pow(barkAlbedo,vec3(2.28))*vec3(.77,.827,.86);
    float grain=dot(barkAlbedo,vec3(.26,.56,.18));
    float root=smoothstep(.0,1.1,treeP.w);
-   float flake=texture2D(barkTex,barkUV*.32).g;
    vec3 bark=mix(trunk,vec3(.082,.068,.052),.14)*(.80+.53*flake);
    bark*=mix(vec3(.56,.79,.42),vec3(1.),smoothstep(.17,1.55,treeP.w+.85*(flake-.5)));
    #ifdef USE_COLOR
@@ -385,10 +403,22 @@ function enhanceBark(s){
     bark=mix(bark,diffuseColor.rgb*(.09+.78*grain+.11*barkN.b),paint*chipped*step(.45,diffuseColor.r));
    #endif
    diffuseColor.rgb=bark*(.39+.61*root)*(1.-.33*moisture.x);
+   #if __VERSION__ >= 300
+   // Derive the grain axes from the branch surface in view space.
+   // A cap has no longitudinal extent and needs no normal perturbation.
+   vec3 dpX=-dFdx(vViewPosition),dpY=-dFdy(vViewPosition);
+   vec3 circum=dpX*along.y-dpY*across.y;
+   vec3 axial=dpY*across.x-dpX*along.x;
+   float handed=sign(across.x*along.y-along.x*across.y);
+   circum*=inversesqrt(max(dot(circum,circum),1.e-14));
+   axial*=inversesqrt(max(dot(axial,axial),1.e-14));
+   normal=normalize(normal+.77*handed*(circum*(barkN.r-.5)+axial*(barkN.g-.5)));
+   #else
    vec3 radial=inverseTransformDirection(normal,viewMatrix);
    vec3 tangent=normalize(vec3(-radial.z,.001,radial.x));
    vec3 slope=tangent*(barkN.r-.5)+cross(tangent,radial)*(barkN.g-.5);
-   normal=normalize(normal+mat3(viewMatrix)*slope*.77);`);
+   normal=normalize(normal+mat3(viewMatrix)*slope*.77);
+   #endif`);
 }
 
 
@@ -418,6 +448,9 @@ function terrainVariant(k,base){
 function plasterVariant(k,base){
  if(groundVariants.has(k))return groundVariants.get(k);
  const m=new T.MeshLambertMaterial({color:base.color,side:T.DoubleSide});
+ // Unlike the Standard material, Lambert does not request the extension
+ // for the surface normal and antialiased mortar under WebGL 1.
+ if(!renderer.capabilities.isWebGL2)m.extensions={derivatives:true};
  m.onBeforeCompile=s=>{
   Object.assign(s.uniforms,{stone:{value:tiles.wall},wear:{value:noise},weather:weatherUniform});
   s.vertexShader='varying vec3 wallPos;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n wallPos=position;');

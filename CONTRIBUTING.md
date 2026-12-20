@@ -29,7 +29,7 @@
 - **贴图**　七套近景表面使用 2048 × 2048 的颜色图和数据图。数据图的 R、G 为 OpenGL 切线空间法线的 X、Y，B 为粗糙度。换图时保持两张图的取景、朝向和重复周期一致，数据图用 4∶4∶4 采样以免损失通道细节。路面、树皮、岸石、混凝土和砖地采用同名的 `N` 后缀。草地和墙面分别使用 `lawnDetail.jpg` 配 `lawnN.jpg`、`wall.jpg` 配 `plasterN.jpg`。
 - **树木和楼窗**　`textures/sprigs.webp` 包含四个带透明通道的叶簇，布局由 `web/foliage.js` 的 `sprigUV` 读取。改动后要同时查看叶片和投影。窗格的局部坐标由 `web/glazing.js` 生成，在 `web/visibility.js` 里切分网格时保留。
 - **街边近景**　`web/parking.js` 和 `web/cycles.js` 使用 `data/layout.json` 中的停车点。调整车辆位置或排列后，在 `web/interface.js` 复核精选机位的车辆下标。晴天查看 `#scene-9` 和 `#scene-10` 的轮胎、路缘和支架，雨后查看 `#scene-0` 的车漆、玻璃和路面倒影。
-- **精选预览**　`textures/shot0.jpg` 至 `textures/shot11.jpg` 均为 576 × 324。用对应的 `#scene-0` 至 `#scene-11` 机位拍摄，保留相同画幅。新增素材需记录来源及许可，见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+- **精选预览**　`textures/shot0.jpg` 至 `textures/shot12.jpg` 均为 576 × 324。用对应的 `#scene-0` 至 `#scene-12` 机位拍摄，保留相同画幅。新增素材需记录来源及许可，见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 ## 浏览器检查和对照图
 

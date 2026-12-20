@@ -12,9 +12,11 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   page.on('pageerror',e=>{errors.push(e.message);console.log('ERROR',e.message)});
   page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.log(m.text().slice(0,400))}if(m.type()==='warning')warnings.push(m.text().slice(0,208))});
   await page.context().setOffline(true);page.on('request',r=>{if(r.url().startsWith('http'))requests.push(r.url())});
-  page.setDefaultTimeout(120000);
+  page.setDefaultTimeout(240000);
   const t0=Date.now();
-  await page.goto(pathToFileURL(path.resolve(src)).href,{waitUntil:'domcontentloaded'});
+  // The wet mirror and lens tests below exercise the balanced render path
+  // even when a software or integrated adapter defaults to economy mode.
+  await page.goto(pathToFileURL(path.resolve(src)).href+'?quality=1',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.ready||document.querySelector('#progress')?.textContent.includes('Chrome'));
   ok(await page.evaluate(()=>window.ready),'offline load '+(Date.now()-t0)+' ms');
   const evaluate=f=>page.evaluate(f),shot=async name=>{await evaluate(()=>frame(.016));await page.screenshot({path:'tests/'+tag+'_'+name+'.png'})};
@@ -22,9 +24,39 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   const meta=await evaluate(()=>[shots.length,routes.length,reviewRows.length,D.roads.length,renderer.info.programs.length,renderer.domElement.width,showStats,typeof window.testMood]);
   console.log(meta);ok(meta[0]>=117&&meta[1]===10&&meta[2]===115&&meta[3]===251&&meta[4]<125,'presets and program sharing');
   await shot('start');
-  const click=async sel=>page.locator(sel).click({timeout:12000});
+  // On software GL a pending draw can block the frames Playwright needs
+  // to verify clickability. Keep actionability checks and the page timeout.
+  const software=await evaluate(()=>adapterLabel==='软件渲染');
+  const click=sel=>page.locator(sel).click({timeout:sel==='#pic'||software?240000:30000});
+  // Capture is synchronous up to toBlob. On software WebGL it can take
+  // longer than a normal button press. Reject the pair together if either
+  // action fails, so closing the browser does not hide the original error.
+  const downloadWith=async action=>{
+   const [file]=await Promise.all([page.waitForEvent('download'),action()]);
+   return file
+  };
   await page.keyboard.press('f');await shot('search');
-  ok(await evaluate(()=>$('places').open&&$('query').value===''&&scenes.length===12&&$('results').querySelectorAll('img').length===scenes.length&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth===576&&o.naturalHeight===324)),'keyboard search and twelve embedded thumbnails');
+  ok(await evaluate(()=>$('places').open&&$('query').value===''&&scenes.length===13&&$('results').querySelectorAll('img').length===scenes.length&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth===576&&o.naturalHeight===324)),'keyboard search and thirteen embedded thumbnails');
+  await page.locator('#query').fill('朝阳楼远眺');await page.locator('#query').press('Enter');
+  ok(await evaluate(()=>activeScene===12&&isSceneActive()&&$('title').textContent==='朝阳楼远眺'&&camera.fov>=20),'distant facade bookmark');
+  for(const id of ['walk','drive']){
+   await evaluate(()=>pickScene(12));
+   await page.keyboard.press('f');
+   await page.locator('#query').fill('道路 001');await page.locator('#query').press('Enter');
+   await click('#'+id);
+   const road=await evaluate(()=>({name:D.roads[0][2]||'未标名道路',title:$('title').textContent,
+    preset:activeScene,street:feature?.street6,mode}));
+   ok(road.preset===-1&&road.street===0&&road.mode===id&&road.name===road.title,'road title after '+id);
+   if(id==='drive'){
+    const png=await downloadWith(()=>click('#pic'));
+    ok(png.suggestedFilename().startsWith(road.name+' · '),'PNG uses the selected road');
+    await png.delete()
+   }
+  }
+  await evaluate(()=>pickScene(12));await click('#film');
+  ok(await evaluate(()=>playing&&activeScene===-1&&idx===0&&$('title').textContent===shots[0][0]),'tour title on the first shot');
+  await click('#film');await evaluate(()=>pickScene(12));
+  await page.keyboard.press('f');
   await page.locator('#query').fill('通贤桥');await page.locator('#query').press('Enter');ok(await evaluate(()=>idx===12&&!$('places').open),'location search');
   await click('#drive');await shot('bridge');
   ok(await evaluate(()=>mode==='drive'&&car.visible&&car.userData.hfWheels.length===4),'four wheels active');
@@ -47,14 +79,16 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   ok(await evaluate(()=>trail.at>8),'route seek');
   await click('#film');await click('#back');
   await page.keyboard.press('h');ok(await evaluate(()=>$('ui').classList.contains('gone')&&!$('unhide').hidden),'hide UI');
-  await click('#unhide');await click('#help');ok(await evaluate(()=>$('about').open),'help');await page.keyboard.press('Escape');
+  await click('#unhide');
+  ok(await evaluate(()=>!$('ui').classList.contains('gone')&&$('unhide').hidden),'show UI');
+  await click('#help');ok(await evaluate(()=>$('about').open),'help');await page.keyboard.press('Escape');
   await page.keyboard.press('m');ok(await evaluate(()=>$('map').classList.contains('gone')),'hide map');await page.keyboard.press('m');
   await click('#map');ok(await evaluate(()=>mode==='fly'&&Math.abs(pos.x-175)<4&&Math.abs(pos.z+304)<4),'click map center');
   await click('#prefs');await shot('settings');await click('#levels button:first-child');
   ok(await evaluate(()=>quality===0&&!filmFX),'economy mode');await click('#settings .close');await shot('low');
   await click('#prefs');await click('#levels button:last-child');await click('#settings .close');await shot('high');
   ok(await evaluate(()=>quality===2&&filmFX&&renderWidth>1366),'high mode');
-  const download=page.waitForEvent('download');await click('#pic');const photo=await download;
+  const photo=await downloadWith(()=>click('#pic'));
   const buf=fs.readFileSync(await photo.path());ok(buf.readUInt32BE(0)===0x89504e47&&buf.length>1e5,'photo export PNG '+buf.length+' bytes');
   await click('#find');await click('#tabs button:first-child');await click('#results button:first-child');await shot('preset');
   ok(await evaluate(()=>isSceneActive()&&tod===4&&mode==='drive'&&Math.abs(cameraOrbit+.68)<.01&&cabinProbe.weight.value===1),'one-click car composition, wet light and local probe');
@@ -62,7 +96,7 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   ok(await evaluate(()=>studioOpen&&$('ui').classList.contains('gone')&&optics.value.x>3&&optics.value.y>.15),'optical studio, autofocus on car');
   await click('#gridBtn');await page.locator('#ev').focus();await page.keyboard.press('ArrowLeft');await shot('compose');
   ok(await evaluate(()=>!$('guides').hidden&&renderer.toneMappingExposure<moods[tod][11]),'thirds grid and EV change');
-  const lensSave=page.waitForEvent('download');await page.keyboard.press('p');const lensPhoto=await lensSave;
+  const lensPhoto=await downloadWith(()=>page.keyboard.press('p'));
   const file='tests/'+tag+'_export.png';await lensPhoto.saveAs(file);const png=fs.readFileSync(file);
   ok(png.readUInt32BE(16)===3840&&png.readUInt32BE(20)===2160&&png.length>200000,'UHD photo '+png.readUInt32BE(16)+' x '+png.readUInt32BE(20));
   await click('#photoRes');

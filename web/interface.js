@@ -10,14 +10,18 @@ function announce(s){
 function updateSizeLabel(){
  $('uhdSize').textContent=fixedUHD?fullWidth+' × '+fullHeight+' · 暂停动态分辨率':'自动切至精细档，建议使用独立显卡'
 }
+function qualityDescription(level,stable,film){
+ const detail=['适合核显和手机。保留远处树冠。','最高约 410 万像素。','随负载调整，最高 4K。增强树冠、阴影和湖面倒影。摄影默认导出 4K。'][level];
+ const light=level?(film?'开启环境光遮蔽和柔光。':'当前使用基础光照。'):'';
+ return detail+light+(stable?'远景防闪已开启。':'远景防闪未启用，需要 WebGL 2。')
+}
 function syncHUD(){
  if(!hudActive)return;
  $('time').innerHTML=icon(weatherIcons[tod])+moods[tod][0];
  $('time').title='光线与天气（T 切换）';
  [...$('weatherOptions').children].forEach((el,i)=>{el.classList.toggle('on',i===tod);el.setAttribute('aria-pressed',i===tod)});
  [...$('levels').children].forEach((el,i)=>{el.classList.toggle('on',i===quality);el.setAttribute('aria-pressed',i===quality)});
- $('spec').textContent=['适合核显和手机，优先保持移动流畅。','最高约 410 万像素，保留动态光照和环境遮蔽。','最高 4K，增强阴影、倒影和细节采样。摄影模式默认导出 4K。'][quality];
- if(quality&&!filmFX)$('spec').textContent+=' 当前设备改用基础光照。';
+ $('spec').textContent=qualityDescription(quality,!!stability,!!filmFX);
  $('film').innerHTML=icon(playing?'stop':'film')+(playing?'结束巡游':'电影巡游');
  $('film').classList.toggle('active',playing);
  $('film').setAttribute('aria-pressed',playing);
@@ -61,8 +65,12 @@ function updateHUD(){
   const now=performance.now();statCount++;
   if(now-statStart>750){
    const canvas=renderer.domElement;
-   const output=canvas.width===renderWidth?'':' → '+canvas.width+' × '+canvas.height;
-   $('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+output+(adapterLabel?' · '+adapterLabel:'');
+   const output=canvas.width===renderWidth&&canvas.height===renderHeight?'':' → '+canvas.width+' × '+canvas.height;
+   const reduced=autoResolution&&stability&&renderPace.relief&&quality===0&&
+    !studioOpen&&!frozen&&!shotInProgress&&previewReduced;
+   const note=reduced?' · 临时降档':'';
+   const device=adapterLabel&&innerWidth>=480?' · '+adapterLabel:'';
+   $('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS'+note+' · '+renderWidth+' × '+renderHeight+output+device;
    statStart=now;statCount=0
   }
  }
@@ -107,13 +115,19 @@ const scenes=[
  {title:'理科楼窗影',shot:64,light:1},
  {title:'体育馆旁的单车',shot:45,light:1,close:{cycle:12,angle:1.34}},
  {title:'灯塔路电动车',shot:93,light:1,close:{cycle:46,angle:.7}},
- {title:'五环大道停车区',shot:85,light:1,close:{car:0,angle:.79}}
+ {title:'五环大道停车区',shot:85,light:1,close:{car:0,angle:.79}},
+ {title:'朝阳楼远眺',shot:0,light:1,view:[[389.891,29.5,-508.302],[399.927,15.8,-617.501],20]}
 ];
 let activeScene=-1;
 function pickScene(n){
  const spec=scenes[n];if(!spec)return;
  pressed={};drag=null;clearStick();
  light(spec.light);jump(spec.shot);
+ if(spec.view){
+  const [eye,target,angle]=spec.view;
+  aimView(vec(eye),vec(target),angle+36*narrowScreen());
+  $('title').textContent=spec.title
+ }
  if(spec.close){
   // Anchor to the parked object, so edits to data/layout.json carry over.
   const q=spec.close,auto=q.car!==undefined;
@@ -140,7 +154,8 @@ function isSceneActive(){
 const sceneThumbnails=[
  embeddedPhoto("shot0"),embeddedPhoto("shot1"),embeddedPhoto("shot2"),embeddedPhoto("shot3"),
  embeddedPhoto("shot4"),embeddedPhoto("shot5"),embeddedPhoto("shot6"),embeddedPhoto("shot7"),
- embeddedPhoto("shot8"),embeddedPhoto("shot9"),embeddedPhoto("shot10"),embeddedPhoto("shot11")
+ embeddedPhoto("shot8"),embeddedPhoto("shot9"),embeddedPhoto("shot10"),embeddedPhoto("shot11"),
+ embeddedPhoto("shot12")
 ];
 const bestViews=[1,0,5,12,21,7,8,4,3,13,15,9,6,10];
 function prepareSearch(){

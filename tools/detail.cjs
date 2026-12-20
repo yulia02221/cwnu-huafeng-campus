@@ -50,7 +50,7 @@ async function run(){
   await p.locator('#settings .close').click();
   console.log('Live UHD and return to dynamic resolution OK');
   for(const [width,height,size] of [[1366,768,[3840,2160]],[1280,800,[3840,2400]],
-    [720,1280,[2160,3840]],[900,900,[3035,3035]],[1280,720,[3840,2160]]]){
+    [720,1280,[2160,3840]],[1200,800,[3718,2478]],[900,900,[3035,3035]],[1280,720,[3840,2160]]]){
    await p.setViewportSize({width,height});
    const result=await p.evaluate(()=>{resizeView();return photoSize()});
    assert.deepEqual(result,size);
@@ -58,7 +58,7 @@ async function run(){
   const out=path.resolve('tests/uhd');fs.mkdirSync(out,{recursive:true});
   const views=[['bridge',0,10]];
   if(gallery)views.push(['lake',2,0],['tower',4,0],['avenue',7,0],['shore',89,0],['trees',40,0],
-   ['steps',106,0],['glass',64,0],['night',1,13],['rain',6,0],['bike',9,0],['scooter',10,0]);
+   ['steps',106,0],['glass',64,0],['night',1,13],['rain',6,0],['bike',9,0],['scooter',10,0],['chaoyang',12,0]);
   for(const [name,id,iris] of views){
    const status=await p.evaluate(([id,iris])=>{
     if(studioOpen)setStudio(false);

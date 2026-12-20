@@ -50,7 +50,7 @@ async function run(){
     for(let i=1;i<=16;i++){tick(.25*i);frames.push(take())}
     const end=ctx.canvas.toDataURL('image/png').split(',')[1];
     function band(x0,y0,x1,y1){
-     let n=0,big=0,flip=0,rough=0,edges=0,drift=0;
+     let n=0,big=0,flip=0,rough=0,edges=0,drift=0,movingEdges=0;
      const pixels=(x1-x0)*(y1-y0);
      for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
       const j=y*width+x;
@@ -58,6 +58,8 @@ async function run(){
       // Keep two-pixel detail to rule out reducing flicker by blurring away
       // the window frames, eaves, railings and anti-slip strips.
       edges+=Math.abs(still[j-1]-still[j+1])+Math.abs(still[j-width]-still[j+width]);
+      const pan=frames[12];
+      movingEdges+=Math.abs(pan[j-1]-pan[j+1])+Math.abs(pan[j-width]-pan[j+width]);
       for(let i=1;i<frames.length-1;i++){
        const a=frames[i][j]-frames[i-1][j],b=frames[i+1][j]-frames[i][j];
        big+=Math.abs(a)>40;flip+=a*b<0&&Math.min(Math.abs(a),Math.abs(b))>18;
@@ -66,7 +68,7 @@ async function run(){
      }
      const round=v=>Math.round(v*1000)/1000;
      return {jumps:round(1e4*big/n),reversals:round(1e4*flip/n),curvature:round(rough/n),
-      edges:round(edges/pixels),idle:round(drift/pixels)}
+      edges:round(edges/pixels),movingEdges:round(movingEdges/pixels),idle:round(drift/pixels)}
     }
     const gl=renderer.getContext();
     const data={building:band(320,94,940,343),steps:band(340,378,847,467),ground:band(274,478,888,676)};
@@ -79,8 +81,9 @@ async function run(){
    }
    results.push(result);console.log(JSON.stringify(result));
    const {building,steps,ground}=result.data;
-   if(building.jumps>55||building.reversals>9||steps.curvature>4||ground.curvature>2||
-      building.edges<16||steps.edges<10||building.idle>1||steps.idle>1||result.gl!==0)failed.push(preset);
+   if(building.jumps>18||building.reversals>7.5||steps.jumps>45||steps.curvature>3||
+      ground.jumps>8||ground.curvature>1.7||building.edges<17||building.movingEdges<16||
+      steps.edges<18||Math.max(building.idle,steps.idle,ground.idle)>.02||result.gl!==0)failed.push(preset);
    if(preset==='uhd')assert.deepEqual(result.buffer,[3840,2160]);
   }
   fs.writeFileSync(path.join(dir,'report.json'),JSON.stringify(results,null,2)+'\n');

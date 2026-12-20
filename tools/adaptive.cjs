@@ -85,4 +85,63 @@ for(const hz of [120,144,180,240]){
 assert.equal(make(true,0).scale,.72);
 assert.equal(make(true,1).scale,1);
 assert.equal(make(false,0).scale,1);
-console.log('Cadence OK: 60–240 Hz, overload, suspension, dragging, recovery, integrated adapter.');
+// Exercise the extra floor independently of the ordinary scale steps.
+function device(compact=true,q=0){
+ const control=make(compact,q);
+ let time=0;
+ control.tick(time);
+ function frames(ms,n,drag=false){
+  for(let i=0;i<n;i++)control.tick(time+=ms,drag);
+  return control.relief
+ }
+ return {control,frames}
+}
+for(const [compact,q] of [[false,0],[true,1],[true,2]]){
+ assert.equal(device(compact,q).frames(45,240),false)
+}
+{
+ const {control,frames}=device();
+ assert.equal(frames(25,240),false);
+ assert.equal(control.scale,.5);
+ assert.equal(frames(45,21),false);
+ control.pause();
+ assert.equal(frames(45,35),false);
+ assert.equal(frames(45,42),true);
+ control.pause();
+ assert.equal(frames(16,600,true),true);
+ assert.equal(frames(16,330),true);
+ assert.equal(frames(16,190),false);
+ assert.equal(frames(45,200),true);
+ assert.equal(frames(16,1200),true);
+ control.scene();
+ assert.equal(frames(16,620),false);
+ assert.equal(frames(45,120),true);
+ control.reset();
+ assert.equal(control.relief,false);assert.equal(control.scale,.72)
+}
+{
+ const {control,frames}=device();
+ assert.equal(frames(600,1),false);
+ assert.equal(frames(16,300),false);
+ assert.equal(frames(1000/30,360),true);
+ assert.equal(frames(10,3600),false);assert.equal(control.scale,1)
+}
+// A higher refresh rate can mask a sharp cost increase at the next size.
+// Count the initial drop, a probe and at most one return to the lower floor.
+for(const hz of [60,90,120,144,240]){
+ const {control,frames}=device();
+ let changes=0,seconds=0;
+ while(seconds<65){
+  const before=control.relief,ms=1000/(before?hz:30);
+  if(before!==frames(ms,1))changes++;
+  seconds+=ms/1000
+ }
+ assert.equal(changes,3);assert.equal(control.relief,true)
+}
+for(const pause of ['scene','pause']){
+ const {control,frames}=device();
+ assert.equal(frames(1000/30,150),true);
+ for(let i=0;i<3;i++){control[pause]();frames(1000/60,300)}
+ assert.equal(control.relief,false)
+}
+console.log('Cadence OK: 60–240 Hz, overload, suspension, dragging, recovery and compact floor hysteresis.');

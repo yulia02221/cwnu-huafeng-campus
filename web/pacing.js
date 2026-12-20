@@ -24,7 +24,7 @@ function longEdgeSize(target){
  const ratio=Math.max(camera.aspect,1/camera.aspect);
  const aspect=Math.abs(ratio-16/9)<.002?16/9:ratio;
  const side=Math.min(frameLimit,Math.floor(Math.sqrt(9216000*aspect)),target);
- const short=Math.max(1,Math.round(side/aspect));
+ const short=Math.max(1,Math.min(Math.round(side/aspect),Math.floor(9216000/side)));
  return camera.aspect>=1?[side,short]:[short,side]
 }
 /* One rAF timestamp per rendered frame. No per-frame timers, arrays or GPU readbacks. */
@@ -32,12 +32,18 @@ function createRenderPace(){
  const steps=[1,.85,.72,.60,.50];
  let level=0,last=-1,warm=0,elapsed=0,count=0,worst=0,slow=0,clear=0,dragHold=0;
  let recover=0,learn=0,gap=false;
+ let relief=false,heavy=0,stable=0,retryBelow=20;
  function empty(){elapsed=count=worst=0}
  function pause(ms=650){
-  last=-1;warm=ms;slow=clear=dragHold=0;gap=false;empty()
+  // Suspended time is never counted. Keep completed healthy windows
+  // across short pauses so a route with frequent cuts can still recover.
+  last=-1;warm=ms;slow=clear=dragHold=heavy=0;gap=false;empty()
  }
- function reset(){level=compactGPU&&quality===0?2:0;recover=learn=0;pause(1050)}
- function scene(){recover=learn=0;pause(380)}
+ function reset(){
+  level=compactGPU&&quality===0?2:0;relief=false;retryBelow=20;
+  stable=recover=learn=0;pause(1050)
+ }
+ function scene(){retryBelow=20;recover=learn=0;pause(380)}
  function tick(t,dragging=false){
   const dt=t-last,start=last<0;last=t;
   if(start||dt<=0)return false;
@@ -46,6 +52,7 @@ function createRenderPace(){
   gap=dt>300;
   if(warm>0){warm-=Math.min(dt,180);return false}
   const ms=Math.min(dt,90);
+  if(dragging)stable=0;
   dragHold=dragging?1400:Math.max(0,dragHold-ms);
   elapsed+=ms;count++;worst=Math.max(worst,ms);
   if(elapsed<460||count<6)return false;
@@ -57,6 +64,25 @@ function createRenderPace(){
    level=Math.min(steps.length-1,level+(cost>=36?2:1));
    recover=Infinity;learn=3;pause(410);return true
   }
+  // Compact adapters can still miss 30 Hz at the normal floor. Require
+  // three full windows at the lowest step. Keep this path reachable even
+  // if an overloaded device never completes the normal learning period.
+  if(compactGPU&&quality===0&&level===steps.length-1){
+   if(relief){
+    // A 60 Hz cap at 720p may immediately fall back to 30 Hz at 810p.
+    // After one failed promotion, wait for a new scene or real headroom.
+    stable=!dragHold&&cost<=retryBelow?stable+span:0;
+    if(stable>=6000){
+     // Even 90 or 120 Hz at the smaller size does not guarantee the
+     // next buffer will fit. Learn from the last attempted promotion.
+     retryBelow=Math.min(12.75,.83*cost);
+     relief=false;stable=recover=learn=0;pause(450)
+    }
+    return false
+   }
+   heavy=cost>=32?heavy+1:0;
+   if(heavy>=3){relief=true;stable=0;pause(410);return false}
+  }
   // A steady 60 Hz cap is not evidence of spare GPU capacity. Learn the new cadence once.
   // Reopen promotion after a scene change or a genuine improvement, never while dragging.
   if(learn){if(!slow){learn--;recover=Math.min(recover,cost*.83)}return false}
@@ -66,12 +92,12 @@ function createRenderPace(){
   const faster=!recover||cost<recover;
   clear=level&&!dragHold&&cost<16.96&&(faster||cost<10)?clear+span:0;
   if(clear>=(!faster?10000:cost<12.75?6000:11200)){
-   level--;recover=0;pause(450);return true
+   level--;recover=0;retryBelow=20;pause(450);return true
   }
   return false
  }
  reset();
- return {tick,pause,reset,scene,get scale(){return steps[level]}}
+ return {tick,pause,reset,scene,get scale(){return steps[level]},get relief(){return relief}}
 }
 const renderPace=createRenderPace(),paceDialogs=document.querySelectorAll('dialog');
 let fullWidth=0,fullHeight=0,sizedFX=null,resizeAt=0,paceMode,paceShot,paceMood,pacePlay;
@@ -86,12 +112,15 @@ function setFrameSize(w,h,ratio=1){
  if(dw!==renderer.domElement.width||dh!==renderer.domElement.height){
   renderer.setDrawingBufferSize(dw,dh,1)
  }
+ // Preserve the last live depth until history is refreshed. Commit the
+ // size only after both resizes succeed so a failed draw can be retried.
+ if(!shotInProgress)stability?.resize(width,height,dw,dh);
+ if(changed||filmFX!==sizedFX){filmFX?.resize(width,height);sizedFX=filmFX}
  renderWidth=width;renderHeight=height;
- if(changed||filmFX!==sizedFX){filmFX?.resize(renderWidth,renderHeight);sizedFX=filmFX}
- if(!shotInProgress)stability?.resize(width,height,dw,dh)
 }
+let previewReduced=false;
 function resizeView(){
- resizeAt=0;
+ resizeAt=0;previewReduced=false;
  const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
  camera.aspect=w/h;camera.updateProjectionMatrix();
  if(fixedUHD){
@@ -107,9 +136,26 @@ function resizeView(){
   Math.sqrt(budget/(w*h)),frameLimit/Math.max(w,h));
  fullWidth=Math.max(1,Math.floor(w*ratio));fullHeight=Math.max(1,Math.floor(h*ratio));
  // Keep thin railings and glazing readable when sustained load triggers scaling.
- const minimum=Math.min(1,Math.max([.6,.65,.74][quality],[720,720,900][quality]/Math.min(fullWidth,fullHeight)));
- const factor=studioOpen||frozen||!autoResolution?1:Math.max(minimum,renderPace.scale);
- setFrameSize(w,h,ratio*factor)
+ // Use the unrounded screen size to avoid hunting by a pixel on wide
+ // displays as the device scale changes around the short-edge limit.
+ const short=Math.min(w,h),native=short*devicePixelRatio;
+ // Bound the pixel short edge on 1080p and larger screens. Retain a
+ // downshift on smaller panels rather than pinning them at native size.
+ const relief=renderPace.relief&&stability&&quality===0;
+ function liveScale(reduced){
+  const target=Math.min([reduced?720:810,900,1080][quality],native*[.75,5/6,1][quality]);
+  const minimum=Math.max(quality===2?900:720,target)/short*(1+Number.EPSILON);
+  // Keep 1.5 * 0.60 from flooring an exact 810px edge to 809.
+  const scaled=ratio*Math.max([reduced?.60:.64,.8,.82][quality],renderPace.scale);
+  return Math.min(ratio,Math.max(minimum,scaled*(1+Number.EPSILON)))
+ }
+ setFrameSize(w,h,studioOpen||frozen||!autoResolution?ratio:liveScale(relief));
+ // Compare the actual pixels with the normal floor on this display.
+ // A capped phone can already be smaller than 720p without relief.
+ if(relief){
+  const normal=liveScale(false);
+  previewReduced=renderWidth<Math.floor(w*normal)||renderHeight<Math.floor(h*normal)
+ }
 }
 function deferViewResize(){resizeAt=performance.now()+160}
 function resumePace(){renderPace.pause()}
@@ -124,5 +170,6 @@ function paceFrame(t){
   if(paceMode!==undefined)renderPace.scene();
   paceMode=mode;paceShot=idx;paceMood=tod;pacePlay=playing
  }
- if(renderPace.tick(t,!!drag))resizeView()
+ const before=renderPace.relief;
+ if(renderPace.tick(t,!!drag)||before!==renderPace.relief)resizeView()
 }

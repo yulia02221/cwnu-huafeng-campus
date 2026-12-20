@@ -22,7 +22,7 @@ async function run(){
   for(let i=0;i<order.length;i++){
    const report=await p.evaluate(async([k,weather])=>{
     light(weather);startJourney(k,true);
-    const dt=[],buffers=[],start=performance.now();
+    const dt=[],buffers=[],start=performance.now(),canvas=renderer.domElement;
     let worst=0,offset=0,prior=-1,peakAt=0;
     const limit=guide.r.length/5+60;
     await new Promise((resolve,reject)=>{
@@ -34,15 +34,18 @@ async function run(){
        if(ms>worst){worst=ms;peakAt=guide.at}
       }
       prior=t;offset=Math.max(offset,guide.offset);
-      if(!buffers.length||buffers[buffers.length-1][1]!==renderWidth)buffers.push([dt.length,renderWidth,renderHeight]);
+      const b=buffers[buffers.length-1];
+      if(!b||b[1]!==renderWidth||b[2]!==renderHeight||b[3]!==canvas.width||b[4]!==canvas.height)
+       buffers.push([dt.length,renderWidth,renderHeight,canvas.width,canvas.height]);
       if(guide.done){clearTimeout(timer);resolve();return}
       requestAnimationFrame(tick)
      }
      requestAnimationFrame(tick)
     });
-    const seconds=(performance.now()-start)/1000,sorted=dt.sort((a,b)=>a-b);
+    const wallSeconds=(performance.now()-start)/1000;
+    const seconds=dt.reduce((total,t)=>total+t,0)/1000,sorted=dt.sort((a,b)=>a-b);
     const round=n=>Math.round(n*100)/100,p=x=>round(sorted[Math.floor((sorted.length-1)*x)]);
-    return {k,name:journeys[k][0],weather,adapter:adapterLabel,quality,frames:dt.length,seconds:round(seconds),
+    return {k,name:journeys[k][0],weather,adapter:adapterLabel,quality,frames:dt.length,seconds:round(seconds),wallSeconds:round(wallSeconds),
      length:round(guide.r.length),at:round(guide.at),speed,offset:round(offset),buffers,
      fps:round(dt.length/seconds),p50:p(.5),p95:p(.95),p99:p(.99),max:round(worst),peakAt:round(peakAt),
      over25:dt.filter(v=>v>25).length,over50:dt.filter(v=>v>50).length,gl:renderer.getContext().getError()}

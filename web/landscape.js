@@ -302,40 +302,50 @@ function livingCampus(){treeRange();localVisibility();
  if(rainVeil.visible)rainVeil.geometry.setDrawRange(0,[3100,7800,10400][quality]);
 }
 
-// Share repeated fan corners. Near crowns keep every triangle and its UV.
-// At distance, the same four corners carry the entire textured spray.
+// Level of detail only changes the index range. All coarser crowns point
+// at the same vertex, normal, UV and growth buffers as the complete tree.
 const woodLots=[],standGeometry=new Map();
-function standMesh7(src,step,pick,order,stride=1,scale=1){
+function standMesh7(src,step,pick,order){
  const g=new T.BufferGeometry(),index=[];
- const count=Math.ceil(src.attributes.position.count/(step*stride));
+ const count=src.attributes.position.count/step;
  for(const name in src.attributes){
   const a=src.attributes[name],size=a.itemSize,data=new Float32Array(count*pick.length*size);
   let n=0;
-  for(let i=0;i<a.count;i+=step*stride)for(const j of pick)for(let k=0;k<size;k++){
-   const v=a.array[(i+j)*size+k],center=a.array[(i+2)*size+k];
-   data[n++]=name==='position'&&scale!==1?center+(v-center)*scale:v
-  }
+  for(let i=0;i<a.count;i+=step)for(const j of pick)for(let k=0;k<size;k++)
+   data[n++]=a.array[(i+j)*size+k];
   g.setAttribute(name,new T.BufferAttribute(data,size))
  }
  for(let i=0;i<count;i++)for(const j of order)index.push(i*pick.length+j);
  g.setIndex(index);g.computeBoundingSphere();return g
 }
-function crownFans7(src,stride=1,scale=1){
- return stride===1?standMesh7(src,12,[0,1,4,7,2],[0,1,4,1,2,4,2,3,4,3,0,4]):
-  standMesh7(src,12,[0,1,4,7],[0,1,2,0,2,3],stride,scale)
+function crownFans7(src){
+ const g=standMesh7(src,12,[0,1,4,7,2],[0,1,4,1,2,4,2,3,4,3,0,4]);
+ if(!g.attributes.shoot)g.setAttribute('shoot',new T.BufferAttribute(new Float32Array(g.attributes.position.count*4),4));
+ return g
 }
 function registerStand(leaf,bark,kind){
  if(!standGeometry.has(kind)){
   const src=leaf.geometry,b=bark.geometry;
-  const trunk=b.userData.pole;
+  const pole=b.userData.pole;
   // Below a pixel, cross two tapered silhouettes instead of processing
   // fourteen nearly coincident triangles per trunk.
   const hollow=new T.BufferGeometry(),stems=[];
   for(const [x,z] of [[.017,0],[0,.017]])stems.push(-x,-.065,-z,x,-.065,z,0,kind===1?.94:.79,0);
   hollow.setAttribute('position',new T.Float32BufferAttribute(stems,3));hollow.computeVertexNormals();
-  const limbs=src=>standMesh7(src,6,[0,1,2,5],[0,1,2,2,1,3]);
-  const pole=limbs(trunk);
-  standGeometry.set(kind,[[crownFans7(src),limbs(b)],[crownFans7(src,3,1.36),pole],[crownFans7(src,9,1.89),hollow],[crownFans7(src,17,2.27),hollow]])
+  const lines=[];
+  for(let i=0;i<stems.length;i+=3)lines.push(stems[i],stems[i+2],stems[i+1]);
+  hollow.setAttribute('barkPath',new T.Float32BufferAttribute(lines,3));
+  const full=crownFans7(src);
+  const levels=src.userData.ends.map((count,i)=>{
+   const g=i?new T.BufferGeometry():full;
+   if(i){
+    for(const name in full.attributes)g.setAttribute(name,full.attributes[name]);
+    g.setIndex(full.index);g.boundingSphere=full.boundingSphere
+   }
+   g.setDrawRange(0,count);
+   return [g,[b,pole,hollow,hollow][i]]
+  });
+  standGeometry.set(kind,levels)
  }
  // Batch by species and detail, rather than by an entire neighbourhood.
  // Each tree occupies one slot. A level change swaps at most two instances.
@@ -352,14 +362,22 @@ function registerStand(leaf,bark,kind){
    o.boundingSphere=new T.Sphere(new V(),5000);o.count=0;scene.add(o)
   }
   const lot={leaf:a,bark:b,kind,lod:tiers.length,distance:Infinity,order:new Uint32Array(n),min:n,max:0};
+  lot.total=lot.front=lot.main=0;
+  for(const o of [a,b]){
+   o.onBeforeRender=(r,s,cam)=>{
+    o.count=s.overrideMaterial?lot.total:cam===camera?lot.main:cam===waterView?lot.front:lot.total
+   };
+   o.onAfterRender=o.onBeforeShadow=()=>{o.count=lot.total}
+  }
   woodLots.push(lot);tiers.push(lot)
  }
- stands7.push({leaf,bark,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
+ stands7.push({leaf,bark,tiers,seen:new Uint8Array(n),levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
 }
 const stands7=[],standPoint7=new V(1e6,1e6,1e6);
-const standBands7=[[22,99,260],[59,281,694],[90,423,1012]];
+const standBands7=[[30,123,302],[62,281,694],[90,423,1012]];
 const standForward7=new V(),standAxis7=new V();
-let standQuality7=-1,standHalf7=0;
+const standRotation7=new T.Quaternion(),standRight7=new V(),standUp7=new V();
+let standQuality7=-1,standHalf7=0,standTrim7=false,standLensX7=0,standLensY7=0;
 function changeTree7(src,lot,slot,id){
  const a=lot.leaf,orig=src.leaf;
  lot.order[slot]=id;src.slots[id]=slot;
@@ -370,19 +388,60 @@ function changeTree7(src,lot,slot,id){
  }
  lot.min=Math.min(slot,lot.min);lot.max=Math.max(slot+1,lot.max)
 }
+// Two partitions of the same buffer. The lake keeps the wider
+// horizontal cone. Shadows and other mirrors see the complete lot.
+function splitStand(src,lot,end,threshold){
+ const {order}=lot,seen=src.seen;
+ let i=0;
+ while(i<end){
+  if(seen[order[i]]>=threshold){i++;continue}
+  while(end>i&&seen[order[end-1]]<threshold)end--;
+  if(i===end)break;
+  const id=order[i];
+  changeTree7(src,lot,i++,order[--end]);changeTree7(src,lot,end,id)
+ }
+ return i
+}
 function treeRange(bake=false){
- const p=camera.position,changed=standQuality7!==quality;
- const trim=!bake&&quality===0;
+ // A failed renderer callback must not leave a shortened draw count.
+ for(const lot of woodLots)lot.leaf.count=lot.bark.count=lot.total;
+ const capture=studioOpen||shotInProgress||frozen;
+ const level=capture?2:quality,p=camera.position;
+ const trim=!bake&&level===0,changed=standQuality7!==level||trim!==standTrim7;
+ const bands=standBands7[level];
+ foliageEye.value.copy(p);foliageBands.value.fromArray(bands);
+ if(changed&&!bake&&standQuality7>=0){
+  lastShadow.x=1e5;lastLake=lastGymLight7=-1;
+  if(campusSun.visible)campusSun.shadow.needsUpdate=true
+ }
  // Keep all nearby blockers, including trees outside the main view that
  // may appear in a mirror. Farther out, include a margin for fast pans.
- const half=trim?Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360)):0;
- if(trim)camera.getWorldDirection(standForward7);
- if(!bake&&!changed&&standPoint7.distanceToSquared(p)<9&&(!trim||
-    Math.abs(standHalf7-half)<.04&&standAxis7.dot(standForward7)>.993))return;
- const cutoff=Math.cos(half+.258);
+ const tanY=Math.tan(camera.fov*Math.PI/360)/camera.zoom,tanX=tanY*camera.aspect;
+ const lensX=Math.atan(tanX),lensY=Math.atan(tanY),half=Math.atan(Math.hypot(tanX,tanY));
+ camera.getWorldDirection(standForward7);
+ if(!bake&&!changed&&standPoint7.distanceToSquared(p)<9&&
+    Math.abs(standLensX7-lensX)<.04&&Math.abs(standLensY7-lensY)<.04&&Math.abs(standHalf7-half)<.04&&
+    Math.abs(standRotation7.dot(camera.quaternion))>Math.cos(.059))return;
+ // Reserve .118 radians for rotation (including roll), .04 for the
+ // lens and a little more for projection jitter at the screen edges.
+ standRotation7.copy(camera.quaternion);standLensX7=lensX;standLensY7=lensY;
+ standRight7.set(1,0,0).applyQuaternion(standRotation7);
+ standUp7.set(0,1,0).applyQuaternion(standRotation7);
+ const ax=Math.min(Math.PI/2,lensX+.165),ay=Math.min(Math.PI/2,lensY+.165);
+ const sx=Math.sin(ax),cx=Math.cos(ax),sy=Math.sin(ay),cy=Math.cos(ay);
+ // Project the padded view cone onto the horizontal plane. The reflected
+ // view keeps the same azimuth but has a wider lens and reversed pitch.
+ const wide=Math.atan(Math.tan(half)/.89)+.205;
+ const projected=1-standForward7.y**2-Math.sin(wide)**2;
+ const limit=wide>=Math.PI/2||projected<=0?-1:Math.sqrt(projected);
+ const cutoff=Math.cos(Math.min(Math.PI,half+.258));
  standAxis7.copy(standForward7);standHalf7=half;
- standQuality7=bake?-1:quality;standPoint7.copy(p);
- const bands=standBands7[quality],a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
+ standQuality7=bake?-1:level;standTrim7=trim;standPoint7.copy(p);
+ // The sun cache follows altitude and can survive an in-place tilt.
+ // Retain off-axis casters as its square footprint and offset grow.
+ const keepRadius=Math.max(147,3.8*p.y);
+ const keep2=keepRadius*keepRadius;
+ const a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
  for(const src of stands7){
   const {leaf,levels,tiers,slots}=src,matrices=leaf.instanceMatrix.array;
   for(const lot of tiers)lot.distance=Infinity;
@@ -391,7 +450,20 @@ function treeRange(bake=false){
    const d=x*x+y*y+z*z;
    const from=levels[i];
    let to=bake?1:d>c?3:d>b?2:d>a?1:0;
-   if(trim&&d>147*147&&x*standAxis7.x+y*standAxis7.y+z*standAxis7.z<Math.sqrt(d)*cutoff)to=4;
+   const along=x*standAxis7.x+z*standAxis7.z;
+   const radius=1.5*Math.abs(matrices[j-7])+4;
+   let passes=0;
+   if(bake)passes=2;
+   else if(limit<0||along+radius>=limit*Math.sqrt(x*x+z*z)){
+    // Whole-crown bound in world units, plus the cached 3 m of travel.
+    const h=Math.abs(matrices[j-7]),dy=y+.55*h-4,pad=1.6*h+3.5;
+    const depth=along+dy*standAxis7.y;
+    const right=x*standRight7.x+dy*standRight7.y+z*standRight7.z;
+    const up=x*standUp7.x+dy*standUp7.y+z*standUp7.z;
+    passes=Math.abs(right)*cx<=depth*sx+pad&&Math.abs(up)*cy<=depth*sy+pad?2:1
+   }
+   src.seen[i]=passes;
+   if(trim&&d>keep2&&along+y*standAxis7.y<Math.sqrt(d)*cutoff)to=4;
    if(to!==from){
     if(!changed&&to<4&&from<4&&Math.abs(to-from)===1&&Math.abs(Math.sqrt(d)-bands[Math.min(to,from)])<6)to=from;
     else{
@@ -407,6 +479,9 @@ function treeRange(bake=false){
   }
   for(const lot of tiers){
    const {leaf:a,bark:b}=lot;
+   lot.total=a.count;
+   lot.front=splitStand(src,lot,lot.total,1);
+   lot.main=splitStand(src,lot,lot.front,2);
    lot.distance=Math.sqrt(lot.distance);
    b.count=a.count;a.visible=b.visible=a.count>0;
    if(lot.min<lot.max){
@@ -594,7 +669,7 @@ function refreshCoachwork(busy=false){
 // The reflections use sub-resolution buffers. Exclude grass blades and
 // twig clusters below a pixel, and keep a coarser version of each tree.
 const hiddenInReflection=[],simplifiedStands=[];
-function secondaryPass(cube){
+function secondaryPass(cube,shore=false){
  if(!cube)mirrorWork=true;
  const skip=o=>{if(o?.visible){o.visible=false;hiddenInReflection.push(o)}};
  if(meadow7)skip(meadow7);
@@ -603,8 +678,11 @@ function secondaryPass(cube){
  for(const lot of woodLots){
   const far=cube?305:quality===0?380:quality===1?565:815;
   if(lot.distance>far){skip(lot.leaf);skip(lot.bark);continue}
-  const exact=quality===2&&(shotInProgress||studioOpen||frozen);
-  const tier=cube||quality===0?(lot.distance>95?3:1):(lot.distance>236?3:lot.distance>66?2:exact?0:1);
+  // Use fixed levels per batch in planar reflections. Crossing a distance
+  // threshold with one tree must never change an entire reflected bank.
+  const exact=shotInProgress||studioOpen||frozen;
+  const tier=shore?(exact?0:quality===0?2:1):
+   cube||quality===0?(lot.lod>1?3:1):lot.lod>=2?3:lot.lod===1?2:exact?0:1;
   if(quality<2&&lot.distance>285)skip(lot.bark);
   if(tier<=lot.lod)continue;
   const p=standGeometry.get(lot.kind)[tier];simplifiedStands.push(lot);

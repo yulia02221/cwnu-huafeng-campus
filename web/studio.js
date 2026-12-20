@@ -45,7 +45,8 @@ function savePhoto(large){
  if(savingPhoto)return;
  if(resizeAt)resizeView();
  const [w,h]=large?photoSize():[fullWidth,fullHeight];
- const resize=renderWidth!==w||renderHeight!==h,aspect=camera.aspect;
+ const resize=renderWidth!==w||renderHeight!==h||renderer.domElement.width!==w||renderer.domElement.height!==h;
+ const aspect=camera.aspect;
  const name=$('title').textContent.replace(/[\\/:*?"<>|]/g,'-')+' · '+moods[tod][0]+'.png';
  savingPhoto=shotInProgress=true;
  try{
@@ -65,7 +66,9 @@ function savePhoto(large){
   savingPhoto=false;announce('保存失败，请降低画质后重试');console.warn(err)
  }finally{
   shotInProgress=false;resumePace();
-  if(resize){camera.aspect=aspect;resizeView();render()}
+  if(resize){camera.aspect=aspect;resizeView()}
+  // Restore the stabilised preview even if the export matches its size.
+  if(resize||savingPhoto)render()
  }
 }
 function setupStudio(){

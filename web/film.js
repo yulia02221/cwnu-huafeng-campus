@@ -222,16 +222,25 @@ function createFilm(high){
  }
  return {
   target:rt,stillSamples:canSample?offsets.length:1,
+  // Capturing a photograph overwrites the depth that belonged to the
+  // live preview. A resized target has no samples until the next draw.
+  get hasPreviewDepth(){return combine.uniforms.forHistory.value},
   resize(w,h){
+   combine.uniforms.forHistory.value=false;
    rt.setSize(w,h);near.setSize(Math.ceil(w/3),Math.ceil(h/3));far.setSize(Math.ceil(w/8),Math.ceil(h/8));wide.setSize(Math.ceil(w/16),Math.ceil(h/16));
    combine.uniforms.px.value.set(1/w,1/h);
   },
   draw(output=null){
    combine.uniforms.forHistory.value=!!output;
-   if(!shotInProgress||!canSample){sample(output,0);return}
+   if(!shotInProgress||!canSample){
+    const target=renderer.getRenderTarget(),clear=renderer.autoClear;
+    try{sample(output,0)}
+    catch(error){renderer.autoClear=clear;renderer.setRenderTarget(target);throw error}
+    return
+   }
    // Subpixel offsets change only the projection. Animation, light caches,
    // steering and mirror probes stay at the same instant for the whole PNG.
-   const still=buf(),p=camera.projectionMatrix,e=p.elements;
+   const still=buf(),p=camera.projectionMatrix,e=p.elements,target=renderer.getRenderTarget();
    const x=e[8],y=e[9],clear=renderer.autoClear;
    try{
     still.setSize(rt.width,rt.height);
@@ -246,7 +255,7 @@ function createFilm(high){
    }finally{
     e[8]=x;e[9]=y;camera.projectionMatrixInverse.copy(p).invert();
     combine.blending=T.NormalBlending;renderer.autoClear=clear;
-    present.uniforms.still.value=null;renderer.setRenderTarget(null);still.dispose()
+    present.uniforms.still.value=null;renderer.setRenderTarget(target);still.dispose()
    }
   },
   dispose(){for(let r of [near,far,wide,rt,blur,combine,present,tri])r.dispose()}

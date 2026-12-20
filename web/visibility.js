@@ -133,6 +133,30 @@ function campusTrim(o,k,v,step,reach,lean){
 function campusLean(cam){
  return quality===0||cam!==camera&&!shotInProgress&&!studioOpen&&!frozen
 }
+// On integrated graphics, reject pixels hidden by large opaque buildings
+// before shading the campus. Keep the original vertices and draw order.
+// The small positive depth bias leaves ties to the real colour pass.
+const campusBlockers=[];
+let campusDepthFill=null;
+function collectBlockers(v){
+ const a=new V(),b=new V(),c=new V();
+ for(let i=0;i<v.length;i+=9){
+  a.fromArray(v,i);b.fromArray(v,i+3).sub(a);c.fromArray(v,i+6).sub(a);
+  if(b.cross(c).lengthSq()<64)continue; // area under 4 m²
+  for(let j=0;j<9;j++)campusBlockers.push(v[i+j])
+ }
+}
+function getCampusDepthFill(){
+ if(!campusDepthFill&&campusBlockers.length){
+  const g=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(campusBlockers,3));
+  campusBlockers.length=0;
+  const m=new T.MeshBasicMaterial({side:T.DoubleSide,colorWrite:false,polygonOffset:true,polygonOffsetUnits:4});
+  const o=new T.Mesh(g,m);
+  o.renderOrder=-1;o.visible=false;o.matrixAutoUpdate=false;o.frustumCulled=false;
+  scene.add(o);campusDepthFill=o
+ }
+ return campusDepthFill
+}
 function addCampusSurface(k,values,makeNormals,lean=campusLean){
  const split=values.length>=36000&&!campusFixedOrder.has(k);
  const spec=campusFineParts[k];
@@ -142,6 +166,8 @@ function addCampusSurface(k,values,makeNormals,lean=campusLean){
  if(boundary>0)build(boundary<v.length?v.subarray(0,boundary):v,campusFineLayers[k]||0);
  if(boundary<v.length)build(v.subarray(boundary),spec[2]);
  function build(data,reach){
+  if(compactGPU&&renderer.capabilities.isWebGL2&&!reach&&!economyReach[k]&&
+   !m.transparent&&m.depthWrite&&(m.userData.plaster||k==='city'||k==='roof'))collectBlockers(data);
   // Smaller spans on integrated GPUs save vertex work at the cost of
   // more submissions. Preserve the larger batches on discrete GPUs.
   const step=compactGPU?384:768,capacity=compactGPU?33000:64000;
@@ -175,6 +201,7 @@ function addCampusSurface(k,values,makeNormals,lean=campusLean){
    // Coplanar neighbouring windows can share a position but not local UVs.
    if(roomGlass.has(k))panelCoordinates(geom);
    else shareSurfaceVertices(geom);
+   if(k==='bronze')markWillowTrunks(geom);
    scene.add(o)
   }
  }

@@ -61,7 +61,7 @@ body.driving.touch #carControls #peek{display:flex}
 #toast,#fps{position:fixed;pointer-events:none;z-index:3;background:#0b2028df;padding:9px 15px;border-radius:9px;box-shadow:var(--shadow)}
 #toast{top:18%;left:50%;transform:translate(-50%,6px);opacity:0;font-size:13px;transition:opacity .23s,transform .23s}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-#fps{top:calc(4vh + 68px);left:var(--edge);padding:6px 12px;font:500 13px Bahnschrift,sans-serif;font-variant-numeric:tabular-nums}
+#fps{top:calc(4vh + 68px);left:var(--edge);max-width:calc(100vw - 2 * var(--edge));padding:6px 12px;font:500 13px Bahnschrift,sans-serif;font-variant-numeric:tabular-nums}
 #load{display:grid;place-content:center;justify-items:center;gap:14px;z-index:7;background:radial-gradient(ellipse at 50% 105%,#355460,#122d36 56%,#091a21);text-align:center}
 #load .sig{width:89px;height:70px;margin-bottom:11px}
 #load strong{font-size:30px;letter-spacing:.22em;padding-left:.22em}#progress{max-width:min(450px,88vw);font-size:13px;color:#d5e6e8;letter-spacing:.08em;white-space:normal;user-select:text}

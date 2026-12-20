@@ -2,7 +2,7 @@
 // artificial timestep or extra draw inside the measured interval.
 const {openViewer}=require('./browser.cjs'),path=require('path'),{pathToFileURL}=require('url'),fs=require('fs'),assert=require('assert/strict');
 const [file='build/index.html',tag='motion',preset='default',cases='lake,pan,fly,walk,day,wet,ring,museum,rain',span='300',dim='2560x1600',scale=1]=process.argv.slice(2);
-const allowed=new Set(['lake','pan','fly','walk','day','wet','blue','ring','museum','rain','sport','quiet','corner','distant']);
+const allowed=new Set(['lake','pan','fly','walk','day','wet','blue','ring','museum','rain','sport','quiet','corner','distant','facade']);
 assert(cases.split(',').every(c=>allowed.has(c)),'Unknown scene');
 assert(['default','0','1','2','uhd'].includes(preset),'Expected default, 0, 1, 2 or uhd');
 assert(/^[a-zA-Z0-9_-]+$/.test(tag),'Expected a filename stem');
@@ -41,7 +41,8 @@ const round=x=>Math.round(x*100)/100;
     if(c==='day'||c==='ring'||c==='wet'||c==='rain'||c==='blue'){
      light(({day:1,wet:4,rain:3,ring:1,blue:2})[c]);startJourney(c==='rain'?3:c==='ring'?2:0,true)
     }else{
-     light(1);jump(({fly:5,lake:5,walk:1,distant:6,museum:15,sport:8,corner:1,pan:5,quiet:5})[c]??5);
+     if(c==='facade')pickScene(12);
+     else{light(1);jump(({fly:5,lake:5,walk:1,distant:6,museum:15,sport:8,corner:1,pan:5,quiet:5})[c]??5);}
      if(c==='walk'||c==='corner')setMode('walk');
      if(['walk','fly','museum','sport'].includes(c))pressed.KeyW=true;
      if(c==='corner')pressed.KeyD=true;
@@ -55,9 +56,11 @@ const round=x=>Math.round(x*100)/100;
      const begin=performance.now();
      renderer.info.reset();
      if(c==='pan')yaw+=.43*dt;
+     if(c==='facade')yaw+=.009*dt;
      f(dt);
      const end=performance.now();
-     phase=[+dt.toFixed(6),+(end-begin).toFixed(3),renderer.info.render.calls,renderer.info.render.triangles,gl.drawingBufferWidth,+(pos.x).toFixed(4),+(pos.z).toFixed(4),+camera.position.y.toFixed(5),+speed.toFixed(4),+(camera.fov).toFixed(5)]
+     phase=[+dt.toFixed(6),+(end-begin).toFixed(3),renderer.info.render.calls,renderer.info.render.triangles,gl.drawingBufferWidth,+(pos.x).toFixed(4),+(pos.z).toFixed(4),+camera.position.y.toFixed(5),+speed.toFixed(4),+(camera.fov).toFixed(5),
+      gl.drawingBufferHeight,renderWidth,renderHeight]
     };
     try{
      await new Promise((resolve,reject)=>{
@@ -75,10 +78,15 @@ const round=x=>Math.round(x*100)/100;
       requestAnimationFrame(tick)
      })
     }finally{frame=f;renderer.info.autoReset=true;pressed={};if(guide)guide.cruise=false}
-    return {warm,rec,glError:gl.getError(),elapsed:performance.now()-t0,w:gl.drawingBufferWidth,h:gl.drawingBufferHeight}
+    return {warm,rec,glError:gl.getError(),elapsed:performance.now()-t0,w:gl.drawingBufferWidth,h:gl.drawingBufferHeight,
+     raster:[renderWidth,renderHeight]}
    },{c,count:+span,warm:+(process.env.WARM||50)});
    const rows=r.rec.slice(r.warm),col=k=>rows.map(x=>x[k]),times=col(0),ms=col(1);
    const m={name:c,fps:round(1000/mean(times)),p50:round(pick(times,.50)),p95:round(pick(times,.95)),p99:round(pick(times,.99)),max:round(Math.max(...times)),long:times.filter(a=>a>25).length,stalls:times.filter(a=>a>40).length,callback95:round(pick(ms,.95)),cpu95:round(pick(col(3),.95)),calls:Math.round(mean(col(4))),triM:round(mean(col(5))/1e6),buffer:[r.w,r.h],worstWarm:round(Math.max(0,...r.rec.slice(0,r.warm).map(r=>r[0]))),gl:r.glError};
+   m.raster=r.raster;
+   const range=k=>{let lo=Infinity,hi=0;for(const row of rows){lo=Math.min(lo,row[k]);hi=Math.max(hi,row[k])}return [lo,hi]};
+   m.sceneRange={w:range(13),h:range(14)};
+   m.displayRange={w:range(6),h:range(12)};
    console.log(JSON.stringify(m));
    report.cases.push({m,...r});
    fs.writeFileSync('tests/'+tag+'.json',JSON.stringify(report));
